@@ -44,6 +44,11 @@ navigation guard redirects unauthenticated visitors, but protection is
 enforced by the `current_user` FastAPI dependency on the elements router.
 Apply it to any other API routes that require authentication.
 
+The element create and update endpoints accept JSON request bodies, for example
+`{"name": "Example", "description": "Optional description"}`. The name is
+required (maximum 100 characters); the description is optional (maximum 255
+characters). Update uses the same fields; omitting the description clears it.
+
 ## Deployment
 
 Serve the frontend and API on the same HTTPS origin, set

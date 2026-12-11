@@ -5,10 +5,10 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine, select
 from sqlmodel.pool import StaticPool
 
-from auth import hash_token, password_hash, utc_now
-from database import get_session
+from auth.auth import hash_token, password_hash, utc_now
+from db.database import get_session
 from main import app
-from models import LoginSession, User
+from models import Element, LoginSession, User
 
 ORIGIN = "http://localhost:5173"
 
@@ -109,3 +109,48 @@ def test_login_rotates_existing_session(client):
     assert test_client.cookies["session"] != old_token
     with Session(engine) as session:
         assert session.get(LoginSession, hash_token(old_token)) is None
+
+
+def test_create_element_uses_database_session(client):
+    test_client, engine = client
+    assert test_client.post("/api/elements/create/", json={"name": "Example"}).status_code == 401
+    assert login(test_client).status_code == 200
+    response = test_client.post(
+        "/api/elements/create/", json={"name": "Example", "description": "A test element"}
+    )
+    assert response.status_code == 201
+    element = response.json()["element"]
+    assert element["id"] is not None
+    with Session(engine) as session:
+        saved = session.get(Element, element["id"])
+        assert saved is not None
+        assert saved.name == "Example"
+        assert saved.description == "A test element"
+
+
+def test_element_request_validation_and_update(client):
+    test_client, engine = client
+    assert login(test_client).status_code == 200
+    response = test_client.post("/api/elements/create/", json={"name": "Example"})
+    assert response.status_code == 201
+    element_id = response.json()["element"]["id"]
+    assert response.json()["element"]["description"] is None
+
+    updated = test_client.put(
+        f"/api/elements/update/{element_id}",
+        json={"name": "Updated", "description": "New description"},
+    )
+    assert updated.status_code == 200
+    with Session(engine) as session:
+        saved = session.get(Element, element_id)
+        assert saved is not None
+        assert (saved.name, saved.description) == ("Updated", "New description")
+
+    for data in ({"description": "Missing name"}, {"name": "x" * 101},
+                 {"name": "Valid", "description": "x" * 256}):
+        assert test_client.post("/api/elements/create/", json=data).status_code == 422
+        assert test_client.put(f"/api/elements/update/{element_id}", json=data).status_code == 422
+    with Session(engine) as session:
+        saved = session.get(Element, element_id)
+        assert saved is not None
+        assert (saved.name, saved.description) == ("Updated", "New description")
